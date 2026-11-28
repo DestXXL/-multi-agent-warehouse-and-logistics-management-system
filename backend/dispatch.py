@@ -101,26 +101,76 @@ def route_distance(sim, robot, dropoff, allocations) -> int:
     return sum(sim._route_cost(start, goal, occupied) or 0 for start, goal in zip(stops, stops[1:]))
 
 
-def apply_assignments(sim, original: Proposal, selected: list[str], reason: str) -> bool:
-    current = assignments(sim)
-    if original.revision != current.revision or original.facts != current.facts:
-        return False
-    if not selected or not set(selected) <= current.options.keys():
-        return False
+def plan_estimates(sim, proposal, batches):
+    """Estimate finish times in ticks, serializing arrivals at each shared dock."""
+    travel = sim.NODE_SPACING_M / (sim.TRAVEL_SPEED_M_S * sim.TICK_SECONDS)
+    dock_arrivals = {}
+    for robot in sim.warehouse.robots:
+        if robot.driver_phase == "to_dropoff" and robot.order_id:
+            order = sim._get_order(robot.order_id)
+            distance = sim._route_cost(robot.position, order.dropoff, set())
+            if distance is not None:
+                dock_arrivals.setdefault(order.dropoff, []).append((round(distance * travel), None))
+    estimates = {}
+    for plan, keys in batches.items():
+        arrivals = {dock: list(rows) for dock, rows in dock_arrivals.items()}
+        for key in keys:
+            order, _ = proposal.options[key]
+            facts = proposal.facts[key]
+            eta = round(facts["distance"] * travel) + len(facts["pickups"])
+            arrivals.setdefault(order.dropoff, []).append((eta, key))
+        finish = wait = late = 0
+        for rows in arrivals.values():
+            free = 0
+            for eta, key in sorted(rows, key=lambda row: (row[0], row[1] or "")):
+                start = max(free, eta)
+                free = start + round(travel) + 1
+                if key is not None:
+                    finish = max(finish, start)
+                    wait += start - eta
+                    due = proposal.facts[key]["due_tick"]
+                    late += max(0, sim.tick_count + start - due) if due is not None else 0
+        estimates[plan] = dict(distance=sum(proposal.facts[k]["distance"] for k in keys),
+                               finish_ticks=finish, dock_wait_ticks=wait, late_ticks=late)
+    return estimates
+
+
+def assignment_rejection(sim, original, selected):
+    if not selected or not set(selected) <= original.options.keys():
+        return "Неизвестный вариант назначения"
     orders, robots, stock = set(), set(), Counter()
     for key in selected:
-        order, (robot, _, rows) = current.options[key]
-        if order.id in orders or robot.id in robots:
-            return False
+        order, (robot, _, rows) = original.options[key]
+        if not any(active is order for active in sim.warehouse.orders) or order.status != "pending" or order.id in orders:
+            return f"Заказ {order.id} уже занят или повторяется"
+        if not any(active is robot for active in sim.warehouse.robots) or robot.stopped_by_operator or robot.driver_phase != "idle" or robot.id in robots:
+            return f"Погрузчик {robot.id} недоступен или выбран дважды"
+        signature = [(row.stock_item_id, row.quantity) for row in rows]
+        candidates = sim._assignment_options(order, rows[0].stock_item_id)
+        if not any(r is robot and [(a.stock_item_id, a.quantity) for a in allocations] == signature
+                   for r, _, allocations in candidates):
+            return f"Для {order.id} и {robot.id} недоступен выбранный отбор или маршрут"
         orders.add(order.id)
         robots.add(robot.id)
-        stock.update({a.stock_item_id: a.quantity for a in rows})
-    if any(count > len(sim._free_placements(sim._get_stock_item(key))) for key, count in stock.items()):
-        return False
+        stock.update(dict(signature))
+    for sku, count in stock.items():
+        if count > len(sim._free_placements(sim._get_stock_item(sku))):
+            return f"Недостаточно свободного остатка {sku} для всего плана"
+    return None
+
+
+def apply_selected(sim, original, selected, reason):
+    rejection = assignment_rejection(sim, original, selected)
+    if rejection:
+        return rejection
     for key in selected:
-        order, option = current.options[key]
+        order, option = original.options[key]
         sim.apply_assignment(order, option, reason)
-    return True
+    return None
+
+
+def apply_assignments(sim, original, selected, reason):
+    return apply_selected(sim, original, selected, reason) is None
 
 
 def storage_options(sim, dimensions, quantity, dropoff: Point) -> Proposal:
@@ -181,31 +231,40 @@ def zone_options(sim) -> Proposal:
             continue
         target = destination(sim, passing)
         for yielding in mobile:
-            if yielding is passing:
+            if yielding is passing or yielding.id in sim.transit or passing.id in sim.transit:
                 continue
             fixed = {r.position for r in sim.warehouse.robots if r.id not in (passing.id, yielding.id)}
+            fixed.update(end for end, _ in sim.transit.values())
             if sim._plan_route(passing.position, target, fixed | {yielding.position}) is not None:
                 continue
             if sim._plan_route(passing.position, target, fixed) is None:
                 continue
             yield_goal = destination(sim, yielding)
+            # A truck with a clear onward route will free the aisle on its own.
+            if sim._plan_route(yielding.position, yield_goal, fixed | {passing.position}) is not None:
+                continue
             x, y = yielding.position
             nearby = sorted(
-                ((a, b) for a in range(x - 3, x + 4) for b in range(y - 3, y + 4)
-                 if 0 < abs(a-x) + abs(b-y) <= 3),
+                ((a, b) for a in range(sim.warehouse.width) for b in range(sim.warehouse.height)
+                 if (a, b) != yielding.position),
                 key=lambda point: (abs(point[0]-x) + abs(point[1]-y), point),
             )
             for side in nearby:
                 if side in (target, yield_goal):
                     continue
                 retreat = sim._plan_route(yielding.position, side, fixed | {passing.position}, {yield_goal})
-                if not retreat or len(retreat) > 5:
+                if not retreat:
                     continue
                 passage = sim._plan_route(passing.position, target, fixed | {side})
                 if not passage:
                     continue
-                if sim._plan_route(side, yield_goal, fixed | {target}) is None:
+                onward = sim._plan_route(side, yield_goal, fixed | {target})
+                if onward is None:
                     continue
+                # Release both trucks once their remaining paths no longer cross.
+                conflicts = set(onward)
+                clear_after = max((i + 1 for i, cell in enumerate(passage) if cell in conflicts), default=0)
+                passage = passage[:clear_after + 1]
                 key = f"yield-{len(choices)+1}"
                 choices[key] = [(yielding.id, yield_goal, retreat, True), (passing.id, target, passage, True)]
                 facts[key] = {
@@ -305,6 +364,17 @@ def record(sim, proposal: Proposal, choice: list[str], source: str, reason: str,
 def operator_facts(sim, target: str | None, closure: Point | None) -> list[str]:
     warehouse = sim.warehouse
     facts = [f"Склад: {'работает' if sim.running else 'на паузе'}, такт {sim.tick_count}, режим {sim.dispatch_mode}."]
+    if target is None:
+        last = max((order.created_tick for order in warehouse.orders), default=None)
+        total = sum(item.quantity for item in warehouse.inventory)
+        facts.append(f"В очереди {len(sim._pending_orders())}, остаток на полках {total} шт.")
+        if last is not None:
+            facts.append(f"Последнее поступление заказа на такте {last}.")
+        if sim.last_delivery:
+            order_id, tick = sim.last_delivery
+            facts.append(f"Последняя доставка {order_id} на такте {tick}.")
+        facts.append("Ожидаются автоматические поступления." if sim.scheduled_orders
+                     else "Автоматические поступления в этой смене исчерпаны.")
     if target == "inventory":
         balances = {}
         demand = {}

@@ -55,5 +55,10 @@ def generate_shift(rng=None):
                           location_id=location.id, quantity=quantity, length_mm=160, width_mm=120, height_mm=90)
         warehouse.inventory.append(stock)
         warehouse.orders.append(Order(f"ORD-{index:03d}", name, rack.position, rng.choice(warehouse.shipping_points),
-                                      item_id=sku, product_id=sku, priority=rng.randint(1, 3), quantity=rng.randint(1, quantity)))
+                                      item_id=sku, product_id=sku, priority=rng.randint(1, 3), quantity=quantity))
+    arrival_tick = 0
+    for index, order in enumerate(warehouse.orders):
+        if index >= len(warehouse.robots):
+            arrival_tick += rng.randint(24, 40)
+        order.created_tick = arrival_tick
     return layout, warehouse

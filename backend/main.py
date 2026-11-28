@@ -121,7 +121,7 @@ async def motion_planning_loop() -> None:
                     changed = await plan_routes(simulation, client) or changed
                 if changed:
                     await publish_state()
-            await asyncio.sleep(simulation.TICK_SECONDS)
+            await asyncio.sleep(simulation.TICK_SECONDS / simulation.speed)
 
 
 async def broadcast(state: dict) -> None:
@@ -279,11 +279,12 @@ async def compare_dispatch() -> dict:
     comparison_harness.settings = harness.settings.model_copy()
     mode = "demo" if simulation.dispatch_mode == "demo" else "model"
     async with comparison_lock, comparison_harness.client() as client:
-        rules, model = await asyncio.gather(
-            compare_shift(None, "rules", template=template),
-            compare_shift(client, mode, comparison_harness, template=template),
+        rules, batch, model = await asyncio.gather(
+            compare_shift(None, "rules", template=template, speed=simulation.speed),
+            compare_shift(None, "batch", template=template, speed=simulation.speed),
+            compare_shift(client, mode, comparison_harness, template=template, speed=simulation.speed),
         )
-    return {"rules": rules, "model": model, "scenario": "shift_template" if template else "demo"}
+    return {"rules": rules, "batch": batch, "model": model, "scenario": "shift_template" if template else "demo"}
 
 
 @app.get("/api/rack-types")

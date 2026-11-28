@@ -97,6 +97,7 @@ class WarehouseSimulation:
         self._initialize_stock_placements()
         self.running = False
         self.zone_agent.clear()
+        self.last_delivery = None
         self.tick_count = 0
         self.transit: dict[str, tuple[Point, float]] = {}
         self.motion_wait: dict[str, int] = {}
@@ -108,6 +109,11 @@ class WarehouseSimulation:
                    [*(o.id for o in self.warehouse.orders), *(i.product_id or i.id for i in self.warehouse.inventory)]
                    if identifier.startswith(("ORD-", "SKU-")) and identifier.split("-")[1].isdigit()]
         self.next_order_number = max(map(int, numbers), default=0) + 1
+        self.scheduled_orders = deque(sorted(
+            (order for order in self.warehouse.orders if order.created_tick > 0),
+            key=lambda order: order.created_tick,
+        ))
+        self.warehouse.orders = [order for order in self.warehouse.orders if order.created_tick == 0]
         self.stock_movements: deque[dict] = deque(maxlen=50)
         self.events: deque[dict] = deque(maxlen=100)
         self._event("Склад подготовлен. Ожидается запуск симуляции.", "system")
@@ -609,6 +615,7 @@ class WarehouseSimulation:
             robot.order_id = None
             robot.driver_phase = "returning"
             order.status = "completed"
+            self.last_delivery = (order.id, self.tick_count)
             message = "подтвердил доставку товара"
         else:
             raise ValueError("Действие недоступно на текущем этапе задания")
@@ -681,23 +688,31 @@ class WarehouseSimulation:
             return self.state()
 
         self.tick_count += 1
+        self._release_scheduled_orders()
         self.metrics["queue_wait"] += sum(order.status == "pending" for order in self.warehouse.orders)
         if assign_orders:
             self.assign_orders()
         # Keep cells vacated this tick reserved until animations have finished.
         occupied = {robot.position for robot in self.warehouse.robots}
-        exclusive = bool(self.coordination and self.coordination[0][3])
         step = coordination_step(self)
+        reserved_corridor = set()
+        queued_robots = set()
+        if step and self.coordination[0][3]:
+            for robot_id, _, cells, _ in self.coordination:
+                reserved_corridor.update(cells)
+                queued_robots.add(robot_id)
         for robot in sorted(self.warehouse.robots, key=lambda item: item.id):
             robot.motion = "idle"
             goal = destination(self, robot)
             if robot.stopped_by_operator or goal is None:
                 continue
-            if exclusive and step and robot.id != step[0] and robot.id not in self.transit:
+            if robot.id in queued_robots and robot.id != step[0] and robot.id not in self.transit:
                 robot.status = "waiting"
                 self.metrics["waiting"] += 1
                 continue
             others = (occupied - {robot.position}) | {end for rid, (end, _) in self.transit.items() if rid != robot.id}
+            if robot.id not in queued_robots:
+                others.update(reserved_corridor)
             order = self._get_order(robot.order_id) if robot.order_id else None
             if robot.id in self.transit:
                 end, _ = self.transit[robot.id]
@@ -753,6 +768,23 @@ class WarehouseSimulation:
         if assign_orders:
             self.assign_orders()
         return self.state()
+
+    def _release_scheduled_orders(self) -> None:
+        while self.scheduled_orders and self.scheduled_orders[0].created_tick <= self.tick_count:
+            order = self.scheduled_orders.popleft()
+            available = sum(
+                stock.quantity - sum(stock.reservations.values())
+                for stock in self.warehouse.inventory
+                if (stock.product_id or stock.id) == order.product_id
+            )
+            committed = sum(
+                pending.quantity for pending in self._pending_orders()
+                if pending.product_id == order.product_id
+            )
+            order.quantity = min(order.quantity, available - committed)
+            if order.quantity > 0:
+                self.warehouse.orders.append(order)
+                self._event(f"Поступил заказ {order.id}: {order.item}, {order.quantity} шт.", "system", order_id=order.id)
 
     def _pending_orders(self) -> list[Order]:
         return sorted(
