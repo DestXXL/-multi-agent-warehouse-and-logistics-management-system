@@ -88,7 +88,7 @@ export default function WarehouseScene({ warehouse: w, scale, selectedRack, sele
   }
   return <div className="scene-container">
     <div className="scene-toolbar">
-      <span className="floor-map-key">{nextStop ? <><i />{route?.id} → {nextStop}</> : 'План склада'}</span>
+      <span className="floor-map-key" title={nextStop ? `${route?.id} → ${nextStop}` : undefined}>{nextStop ? <><i />{route?.id} → {nextStop}</> : 'План склада'}</span>
       <details className="floor-layers"><summary>Слои карты</summary><div>
         <label>Ярус <select value={visibleLevel} onChange={e => setLevel(Number(e.target.value))}>{Array.from({ length: maxLevel }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
         <label><input type="checkbox" checked={showRoutes} onChange={e => setShowRoutes(e.target.checked)} />Маршруты</label>

@@ -186,6 +186,7 @@ function App() {
   const [openPanels, setOpenPanels] = useState(readOpenPanels)
   const [revealPanel, setRevealPanel] = useState<DashboardPanel | null>(null)
   const [eventSource, setEventSource] = useState('all')
+  const [frozenEvents, setFrozenEvents] = useState<EventItem[] | null>(null)
   const [orderQuery, setOrderQuery] = useState('')
   const [orderStatusFilter, setOrderStatusFilter] = useState<OrderStatusFilter>('all')
   const [highlightedRobotId, setHighlightedRobotId] = useState<string | null>(null)
@@ -340,6 +341,7 @@ function App() {
         throw new Error(problem.detail || 'Команда не выполнена.')
       }
       setState((await response.json()) as State)
+      if (path === '/api/simulation/randomize' || path === '/api/simulation/reset') setFrozenEvents(null)
       if (path === '/api/simulation/start' || path === '/api/simulation/randomize' || path === '/api/simulation/reset') {
         closePanel('object')
         setOpenPanels(current => current.includes('offers') ? current : [...current, 'offers'])
@@ -373,7 +375,14 @@ function App() {
   const selectedOrder = orders.find(order => order.id === selectedOrderId)
   const selectRack = (id: string) => { setDetailRackId(null); setSelectedRackId(id); setHighlightedRobotId(null); setSelectedOrderId(null); openPanel('object') }
   const selectRobot = (id: string) => { setDetailRackId(null); setHighlightedRobotId(id); setSelectedRackId(null); setSelectedOrderId(null); openPanel('object') }
-  const visibleEvents = state.events.filter(event => eventSource === 'all' || event.source === eventSource)
+  const visibleEvents = (frozenEvents ?? state.events).filter(event => eventSource === 'all' || event.source === eventSource)
+  const attention = robots.flatMap(robot => {
+    const notice = robotAttention(robot)
+    return notice ? [{ robot, ...notice }] : []
+  })
+  const hasAttention = attention.length > 0 || warehouse!.closed_cells.length > 0
+  const connectionNotice = connection === 'offline' ? 'Связь потеряна. Показано последнее известное состояние. Команды недоступны.' : ''
+  const mapNotice = error || connectionNotice || (hasAttention ? 'Требует внимания' : state.events[0]?.message ?? 'Событий пока нет')
   function openPanel(panel: DashboardPanel) {
     setOpenPanels(current => current.includes(panel) ? current : [...current, panel])
     setRevealPanel(panel)
@@ -418,11 +427,19 @@ function App() {
             </section>,
     activity: <section className="panel activity-panel" data-docked="" aria-labelledby="activity-panel-title">
             <div className="panel-heading compact-heading"><div><h2 id="activity-panel-title">Журнал событий</h2></div><span className="activity-live">{connection === 'online' ? (state.running ? 'Выполняется' : 'На паузе') : 'Нет связи'}</span><button type="button" className="panel-window-close" aria-label="Закрыть панель" onClick={() => closePanel('activity')}>×</button></div>
-            <label className="event-filter">Источник <select value={eventSource} onChange={event => setEventSource(event.target.value)}><option value="all">Все события</option>{Object.entries(sourceNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-            <div className="event-list">
-              {visibleEvents.slice(0, 30).map((event, index) => <div className="event-row" key={event.id}><div className={`event-line ${event.source}`}><i /></div><div className="event-copy"><div><span className={`source-label ${event.source}`}>{sourceNames[event.source] ?? event.source}</span><time>{new Date(event.time).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time></div><p>{event.message}</p></div>{index === 0 && state.running && <span className="new-event">Сейчас</span>}</div>)}
+            <div className="event-log-tools">
+              <label className="event-filter">Источник <select value={eventSource} onChange={event => setEventSource(event.target.value)}><option value="all">Все события</option>{Object.entries(sourceNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+              <button type="button" onClick={() => setFrozenEvents(frozenEvents ? null : state.events)}>{frozenEvents ? 'Обновлять журнал' : 'Зафиксировать список'}</button>
             </div>
-            <div className="all-events">Показано {Math.min(30, visibleEvents.length)} из {visibleEvents.length} событий</div>
+            {error && <p className="shift-note" role="alert">{error}</p>}
+            {connectionNotice && <p className="shift-note" role="status">{connectionNotice}</p>}
+            <div className="event-list">
+              {visibleEvents.map(event => <div className="event-row" key={event.id}><div className={`event-line ${event.source}`}><i /></div><div className="event-copy"><div><span className={`source-label ${event.source}`}>{sourceNames[event.source] ?? event.source}</span><time>{new Date(event.time).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time></div><p>{event.message}</p></div></div>)}
+              {visibleEvents.length === 0 && <p className="muted">По выбранному источнику событий пока нет.</p>}
+            </div>
+            <div className="all-events">{frozenEvents ? 'Список зафиксирован · ' : ''}Событий: {visibleEvents.length}</div>
+            {connection === 'online' && hasAttention && <ShiftAttention rows={attention} closures={warehouse!.closed_cells}
+              onVehicle={selectRobot} onClosures={() => { setDetailRackId(null); openPanel('control') }} />}
           </section>,
     fleet: <section className="panel fleet-panel" data-docked="" aria-labelledby="fleet-panel-title">
             <div className="panel-heading compact-heading"><div><h2 id="fleet-panel-title">Парк техники</h2></div><span className="fleet-count">{robots.length} ед.</span><button type="button" className="panel-window-close" aria-label="Закрыть панель" onClick={() => closePanel('fleet')}>×</button></div>
@@ -467,7 +484,7 @@ function App() {
           </section>,
   }
   return (
-    <div className="app-shell">
+    <div className={screen === 'control' ? 'app-shell dispatch-shell' : 'app-shell'}>
 
 
       <header className="topbar">
@@ -477,8 +494,8 @@ function App() {
       </header>
 
       <main className={`workspace ${screen === 'driver' ? 'driver-workspace' : ''}`}>
-        {error && <div className="workflow-error" role="alert">{error}</div>}
-        {connection === 'offline' && <div className="workflow-error" role="status">Связь потеряна. Показано последнее известное состояние; команды недоступны.</div>}
+        {screen === 'driver' && error && <div className="workflow-error" role="alert">{error}</div>}
+        {screen === 'driver' && connectionNotice && <div className="workflow-error" role="status">{connectionNotice}</div>}
         {screen === 'driver' ? (
           driverRobot ? <DriverTablet onCloseRack={() => setDetailRackId(null)} rackDetails={rackDetails} orders={orders} robot={driverRobot} robots={robots} order={driverOrder} cells={<WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={driverRobot.id} target={driverOrder ? (['offered', 'to_pickup', 'confirm_pickup'].includes(driverRobot.driver_phase) ? driverOrder.pickup : driverOrder.dropoff) : driverRobot.driver_phase === 'returning' ? driverRobot.home : null} onRack={id => setDetailRackId(id)} onRobot={setDriverId} />} physicalScale={physicalScale} running={state.running} busy={busy || connection !== 'online'} online={connection === 'online'} events={state.events} onSelect={setDriverId} onCommand={command} /> : <p>Нет доступного погрузчика.</p>
         ) : <>
@@ -499,26 +516,28 @@ function App() {
 
           <nav className="module-launcher" aria-label="Дополнительные панели склада">
             <button type="button" aria-expanded={openPanels.includes('offers')} onClick={() => togglePanel('offers')}><LineIcon kind="orders" />К принятию<b>{offers.length}</b></button>
-            <button type="button" aria-expanded={openPanels.includes('orders')} onClick={() => togglePanel('orders')}><LineIcon kind="orders" />Заказы<b>{pending}</b></button>
+            <button type="button" aria-expanded={openPanels.includes('orders')} onClick={() => togglePanel('orders')}><LineIcon kind="orders" />Заказы<b title="Открытых заказов">{pending}</b></button>
             <button type="button" aria-expanded={openPanels.includes('fleet')} onClick={() => togglePanel('fleet')}><LineIcon kind="fleet" />Техника<b>{robots.length}</b></button>
-            <button type="button" aria-expanded={openPanels.includes('inventory')} onClick={() => togglePanel('inventory')}><LineIcon kind="stock" />Запасы<b>{inventory.length}</b></button>
+            <button type="button" aria-expanded={openPanels.includes('inventory')} onClick={() => togglePanel('inventory')}><LineIcon kind="stock" />Запасы<b title="Единиц товара на складе">{stockTotal}</b></button>
             <button type="button" aria-expanded={openPanels.includes('control')} onClick={() => togglePanel('control')}><LineIcon kind="control" />Управление</button>
             <button type="button" aria-expanded={openPanels.includes('agents')} onClick={() => togglePanel('agents')}><LineIcon kind="agents" />ИИ и агенты</button>
-            <button type="button" aria-expanded={openPanels.includes('activity')} onClick={() => togglePanel('activity')}><LineIcon kind="events" />События<b>{visibleEvents.length}</b></button>
+            <button type="button" aria-expanded={openPanels.includes('activity')} onClick={() => togglePanel('activity')}><LineIcon kind="events" />События<b>{state.events.length}</b></button>
             {selectedRackData || selectedRobot || selectedOrder ? <button type="button" aria-expanded={openPanels.includes('object')} onClick={() => togglePanel('object')}><LineIcon kind="object" />Выбранный объект</button> : null}
           </nav>
-          <div className="shift-event-line">
-            <button type="button" onClick={() => togglePanel('activity')}>Последнее событие</button>
-            <span title={state.events[0]?.message}>{state.events[0]?.message ?? 'Событий пока нет'}</span>
-          </div>
-
           <section className="panel map-panel" id="warehouse-map-panel">
             <div className="panel-heading map-heading">
               <h2>Карта склада</h2>
-              <div className="map-actions"><span className="map-live">{connection === 'online' ? (state.running ? 'Выполняется' : 'На паузе') : 'Нет связи'}</span></div>
+              <div className="shift-event-line">
+                <button type="button" aria-expanded={openPanels.includes('activity')} onClick={() => togglePanel('activity')}>Журнал событий</button>
+                <span className={error || connectionNotice || hasAttention ? 'needs-attention' : undefined} title={mapNotice}>{mapNotice}</span>
+              </div>
+              <div className="map-actions">
+                <button type="button" className="decision-link" disabled={!state.dispatch?.decisions[0]}
+                  title={state.dispatch?.decisions[0]?.reason}
+                  onClick={() => { setDetailRackId(null); openPanel('agents') }}>Последнее решение</button>
+                <span className="map-live">{connection === 'online' ? (state.running ? 'Выполняется' : 'На паузе') : 'Нет связи'}</span>
+              </div>
             </div>
-            <ShiftAttention robots={robots} closures={warehouse!.closed_cells} online={connection === 'online'}
-              running={state.running} onVehicle={selectRobot} onClosures={() => { setDetailRackId(null); openPanel('control') }} />
             <div className="dispatch-floor window-layout"><DockRails />
               <WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={focusVehicle} onRack={selectRack} onRobot={selectRobot} />
               <div className="floor-fleet">
@@ -533,39 +552,11 @@ function App() {
             </div>
           </section>
 
-          {state.dispatch?.decisions[0] && <section className="panel latest-decision" aria-live="polite">
-            <div><strong>Последнее решение · {state.dispatch.decisions[0].source === 'demo' ? 'демонстрация без LLM' : state.dispatch.decisions[0].source === 'model' ? 'ИИ' : state.dispatch.decisions[0].source === 'fallback' ? 'резервные правила' : 'правила'}</strong>
-              <p>{state.dispatch.decisions[0].source === 'model' && state.dispatch.decisions[0].batches
-                ? `ИИ выбрал ${state.dispatch.decisions[0].selected_batch}. Факты маршрута и оценки рассчитаны сервером.`
-                : state.dispatch.decisions[0].reason}</p>
-              {state.dispatch.decisions[0].selected.map(key => {
-                const facts = state.dispatch!.decisions[0].options[key]
-                return <p className="decision-evidence" key={key}><b>{key}</b> · {summarizeDecisionFacts(facts)}</p>
-              })}
-            </div>
-            <button type="button" onClick={() => { setDetailRackId(null); openPanel('agents') }}>Все варианты</button>
-          </section>}
-
         </section>
         </>}
       </main>
     </div>
   )
-}
-
-function summarizeDecisionFacts(value: unknown): string {
-  if (Array.isArray(value)) return value.map(row => {
-    const facts = row as Record<string, unknown>
-    return `${facts.address}: ${facts.quantity} шт., ${Number(facts.distance_to_shipping_cells) * NODE_SPACING_M} м до отгрузки, ${facts.packages_already_stored} шт. уже хранится`
-  }).join('; ')
-  if (!value || typeof value !== 'object') return ''
-  const facts = value as Record<string, unknown>
-  if (typeof facts.robot === 'string' && facts.pickups && typeof facts.distance !== 'number') {
-    return [facts.robot, ...Object.entries(facts.pickups).map(([address, quantity]) => `${address} · ${quantity} шт.`)].join(' · ')
-  }
-  if (typeof facts.robot === 'string') return `${facts.robot}, маршрут ${Number(facts.distance) * NODE_SPACING_M} м, оценка ${facts.route_score}`
-  if (typeof facts.passes === 'string') return `${facts.passes}, маршрут ${Number(facts.passage_cells) * NODE_SPACING_M} м`
-  return ''
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
@@ -589,25 +580,30 @@ const phaseNames: Record<Robot['driver_phase'], string> = {
   confirm_pickup: 'Ждёт подтверждения забора', to_dropoff: 'Везёт товар', confirm_delivery: 'Ждёт подтверждения доставки',
 }
 
-function ShiftAttention({ robots, closures, online, onVehicle, onClosures }: {
-  robots: Robot[]; closures: [number, number][]; online: boolean; running: boolean;
+function robotAttention(robot: Robot) {
+  if (robot.stopped_by_operator) return { message: 'остановлен оператором', needsDriver: false }
+  if (robot.driver_phase === 'confirm_pickup') return { message: 'ожидает подтверждения забора', needsDriver: true }
+  if (robot.driver_phase === 'confirm_delivery') return { message: 'ожидает подтверждения доставки', needsDriver: true }
+  if (robot.status === 'waiting' && ['to_pickup', 'to_dropoff', 'returning'].includes(robot.driver_phase)) {
+    return { message: 'ожидает свободного пути', needsDriver: false }
+  }
+  return null
+}
+
+function ShiftAttention({ rows, closures, onVehicle, onClosures }: {
+  rows: { robot: Robot; message: string; needsDriver: boolean }[]; closures: [number, number][];
   onVehicle: (id: string) => void; onClosures: () => void;
 }) {
-  const confirmations = { confirm_pickup: 'ожидает подтверждения забора', confirm_delivery: 'ожидает подтверждения доставки' }
-  if (!online) return <p className="shift-note" role="status">Связь потеряна. Показано последнее состояние склада.</p>
-  const rows = robots.map(robot => {
-    const driverMessage = confirmations[robot.driver_phase as keyof typeof confirmations]
-    const message = robot.stopped_by_operator ? 'остановлен оператором' : driverMessage || (robot.status === 'waiting' && ['to_pickup', 'to_dropoff', 'returning'].includes(robot.driver_phase) ? 'ожидает свободного пути' : '')
-    if (!message) return null
-    return <li key={robot.id}><span><b>{robot.id}</b> {message}{robot.order_id && ' · ' + robot.order_id}</span>
-      {driverMessage && !robot.stopped_by_operator
-        ? <a href={`?view=driver&vehicle=${encodeURIComponent(robot.id)}&task=open`} target="_blank" rel="noreferrer">Открыть планшет ↗</a>
-        : <button onClick={() => onVehicle(robot.id)}>На карте</button>}
-    </li>
-  }).filter(Boolean)
-  if (!rows.length && !closures.length) return null
   return <section className="shift-attention" aria-label="Требует внимания"><strong>Требует внимания</strong>
-    <ul>{closures.length > 0 && <li><span>Перекрытые проезды · {closures.map(p => metricPoint(p)).join(', ')}</span><button onClick={onClosures}>Управление проходами</button></li>}{rows}</ul>
+    <ul>
+      {closures.length > 0 && <li><span>Перекрытые проезды · {closures.map(p => metricPoint(p)).join(', ')}</span><button type="button" onClick={onClosures}>Управление проходами</button></li>}
+      {rows.map(({ robot, message, needsDriver }) => <li key={robot.id}>
+        <span><b>{robot.id}</b> {message}{robot.order_id && ' · ' + robot.order_id}</span>
+        {needsDriver
+          ? <a href={`?view=driver&vehicle=${encodeURIComponent(robot.id)}&task=open`} target="_blank" rel="noreferrer">Открыть планшет ↗</a>
+          : <button type="button" onClick={() => onVehicle(robot.id)}>На карте</button>}
+      </li>)}
+    </ul>
   </section>
 }
 
