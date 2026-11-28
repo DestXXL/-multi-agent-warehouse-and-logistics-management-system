@@ -74,6 +74,7 @@ class Order:
     width_mm: int | None = None
     height_mm: int | None = None
 
+    inbound_places: list[dict] = field(default_factory=list)
     created_tick: int = 0
     due_tick: int | None = None
 
@@ -171,6 +172,8 @@ class Warehouse:
     storage_locations: list[StorageLocation] = field(default_factory=list)
     orders: list[Order] = field(default_factory=list)
     inventory: list[StockItem] = field(default_factory=list)
+    receiving_points: list[Point] = field(default_factory=list)
+    starts_with_receipts: bool = False
     lanes: dict[Point, str] = field(default_factory=dict)
 
     @classmethod
@@ -298,6 +301,7 @@ class Warehouse:
             height=data["height"],
             obstacles=[tuple(point) for point in data.get("obstacles", [])],
             pickup_points=[],
+            receiving_points=[tuple(p) for p in data.get("receiving_points", [])],
             shipping_points=[tuple(point) for point in data.get("shipping_points", [])],
             robots=robots,
             racks=racks,
@@ -314,6 +318,7 @@ class Warehouse:
             "obstacles": [list(point) for point in self.obstacles],
             "pickup_points": [list(point) for point in self.pickup_points],
             "lanes": [dict(x=x, y=y, direction=d) for (x, y), d in self.lanes.items()],
+            "receiving_points": [list(p) for p in self.receiving_points],
             "shipping_points": [list(point) for point in self.shipping_points],
             "robots": [robot.to_dict() for robot in self.robots],
             "racks": [rack.to_dict() for rack in self.racks],

@@ -31,6 +31,7 @@ simulation = WarehouseSimulation()
 
 def prepare_random_shift() -> None:
     layout, warehouse = generate_shift()
+    warehouse.starts_with_receipts = True
     simulation.custom_layout = layout
     simulation.shift_template = (layout, warehouse)
     simulation.reset()

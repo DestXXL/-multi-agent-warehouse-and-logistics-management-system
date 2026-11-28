@@ -198,7 +198,7 @@ def storage_options(sim, dimensions, quantity, dropoff: Point) -> Proposal:
         sorted(reachable, key=lambda loc: (demand[loc.id], load[loc.id], loc.id)),
     ]
     for sequence in sequences:
-        plan = sim.manager_agent.choose_storage_positions(dimensions, quantity, sequence, sim.warehouse.inventory)
+        plan = sim.manager_agent.choose_storage_positions(dimensions, quantity, sequence, sim.storage_inventory())
         if plan is None or plan in choices.values():
             continue
         key = f"storage-{len(choices) + 1}"
