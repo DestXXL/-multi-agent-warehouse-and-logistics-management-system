@@ -68,7 +68,7 @@ class WarehouseSimulation:
             obstacles=obstacles,
             racks=racks,
             storage_locations=storage_locations,
-            pickup_points=[],
+            pickup_points=[], receiving_points=[(0, 3)],
             shipping_points=[(11, 1), (11, 6)],
             robots=[Robot(id="R-01", position=(0, 1), home=(0, 1)), Robot(id="R-02", position=(0, 6), home=(0, 6))],
             orders=[
@@ -109,6 +109,7 @@ class WarehouseSimulation:
                    [*(o.id for o in self.warehouse.orders), *(i.product_id or i.id for i in self.warehouse.inventory)]
                    if identifier.startswith(("ORD-", "SKU-")) and identifier.split("-")[1].isdigit()]
         self.next_order_number = max(map(int, numbers), default=0) + 1
+        self.after_receiving = {}
         self.scheduled_orders = deque(sorted(
             (order for order in self.warehouse.orders if order.created_tick > 0),
             key=lambda order: order.created_tick,
@@ -116,12 +117,71 @@ class WarehouseSimulation:
         self.warehouse.orders = [order for order in self.warehouse.orders if order.created_tick == 0]
         self.stock_movements: deque[dict] = deque(maxlen=50)
         self.events: deque[dict] = deque(maxlen=100)
+        if self.warehouse.starts_with_receipts:
+            self.stage_shift_deliveries()
         self._event("Склад подготовлен. Ожидается запуск симуляции.", "system")
+
+    def stage_shift_deliveries(self):
+        orders = list(self.warehouse.orders) + list(self.scheduled_orders)
+        # Every third batch arrives this shift. The others are opening stock.
+        deliveries = orders[2::3]
+        inbound_ids = {order.id for order in deliveries}
+        self.warehouse.orders = [o for o in self.warehouse.orders if o.id not in inbound_ids]
+        self.scheduled_orders = deque(o for o in self.scheduled_orders if o.id not in inbound_ids)
+        for order in deliveries:
+            stock = self._get_stock_item(order.item_id)
+            face = self._receiving_face(stock)
+            places, stock.unit_placements = stock.unit_placements, []
+            stock.quantity = 0
+            self.after_receiving[order.product_id] = order
+            self._putaway(stock, places, face, f"IN-{order.id}")
+
+    def storage_inventory(self):
+        stocks = list(self.warehouse.inventory)
+        for order in self.warehouse.orders:
+            if order.inbound_places and order.status not in ("completed", "cancelled"):
+                stock = self._get_stock_item(order.item_id)
+                stocks.append(replace(stock, quantity=order.quantity, unit_placements=order.inbound_places))
+        return stocks
+
+    def _putaway(self, stock, placements, face, identifier):
+        dock = self.warehouse.receiving_points[0]
+        task = Order(identifier, f"Приёмка → {self._location_address(stock.location_id)} · {stock.name}",
+                     dock, face, item_id=stock.id, product_id=stock.product_id, quantity=len(placements),
+                     storage_location_id=stock.location_id, inbound_places=placements, created_tick=self.tick_count)
+        self.warehouse.orders.append(task)
+        self._event(f"Приёмка: {stock.name}, {task.quantity} шт. Ожидает размещения.", "operator", order_id=identifier)
+
+    def _receiving_face(self, stock):
+        if self.warehouse.receiving_points:
+            dock = self.warehouse.receiving_points[0]
+            for face in self._stock_access_points(stock):
+                if self._plan_route(dock, face, set()) is not None:
+                    return face
+        raise ValueError("Нет проезда от ворот приёмки к адресу хранения.")
+
+    def _assign_putaway(self):
+        for order in self.warehouse.orders:
+            if not order.inbound_places or order.status != "pending":
+                continue
+            stock = self._get_stock_item(order.item_id)
+            candidates = []
+            for robot in self.warehouse.robots:
+                if robot.order_id or robot.driver_phase != "idle" or robot.stopped_by_operator or robot.basket_capacity < self.manager_agent.ITEM_LOAD[stock.size]:
+                    continue
+                path = self._plan_route(robot.position, order.pickup, set())
+                if path is not None:
+                    candidates.append((len(path), robot.id, robot))
+            if candidates:
+                robot = min(candidates)[2]
+                robot.order_id, robot.driver_phase, robot.status = order.id, "offered", "waiting"
+                order.robot_id, order.status = robot.id, "assigned"
+                self._refresh_route(robot)
 
     def _occupied_rectangles(self, location_id: str) -> list[dict]:
         return [
             rectangle
-            for stock in self.warehouse.inventory
+            for stock in self.storage_inventory()
             if stock.location_id == location_id and stock.quantity > 0
             for rectangle in stock.unit_placements
         ]
@@ -238,7 +298,7 @@ class WarehouseSimulation:
             data["position_m"] = [(a + 0.5) * self.NODE_SPACING_M + (b - a) * travelled
                                   for a, b in zip(robot.position, target)]
             data["route_remaining_m"] = max(0, len(robot.route) * self.NODE_SPACING_M - travelled)
-            data["pickup_location_id"] = order.storage_location_id if order and robot.driver_phase in ("to_pickup", "confirm_pickup") else None
+            data["pickup_location_id"] = order.storage_location_id if order and not order.inbound_places and robot.driver_phase in ("to_pickup", "confirm_pickup") else None
             data["pickup_product_id"] = order.product_id if order and data["pickup_location_id"] else None
             data["can_report_obstacle"] = self._report_point(robot) is not None
         warehouse["node_spacing_m"] = self.NODE_SPACING_M
@@ -264,6 +324,7 @@ class WarehouseSimulation:
         if not self.running:
             self.automatic_handling = automatic_handling
             self.running = True
+            self._assign_putaway()
             self._event("Смена запущена. Примите назначенные заказы.", "system")
             if assign_orders:
                 self.assign_orders()
@@ -288,6 +349,9 @@ class WarehouseSimulation:
         due_in_ticks: int | None = None,
         storage_plan=None,
     ) -> dict:
+        if dropoff not in self.warehouse.shipping_points:
+            raise ValueError("Выберите ворота отгрузки для доставки заказа.")
+        new_supply = product_id is None
         order_id = f"ORD-{self.next_order_number:03d}"
         if quantity < 1:
             raise ValueError("Количество товара должно быть положительным")
@@ -299,7 +363,7 @@ class WarehouseSimulation:
                 dimensions,
                 quantity,
                 self.warehouse.storage_locations,
-                self.warehouse.inventory,
+                self.storage_inventory(),
             )
             if planned is None:
                 raise ValueError(f"Нет свободной ячейки хранения, подходящей для груза {dimensions[0]} × {dimensions[1]} × {dimensions[2]} мм")
@@ -316,9 +380,14 @@ class WarehouseSimulation:
                     placement_x_mm=placements[0]["x_mm"], placement_y_mm=placements[0]["y_mm"],
                     rotated=placements[0]["rotated"], unit_placements=placements,
                 )
-                self.warehouse.inventory.append(stock)
-                self._stock_entry(stock, 0, "Приход", order_id)
+
                 created.append(stock)
+            faces = [self._receiving_face(stock) for stock in created]
+            for index, (stock, face) in enumerate(zip(created, faces)):
+                places, stock.unit_placements = stock.unit_placements, []
+                stock.quantity = 0
+                self.warehouse.inventory.append(stock)
+                self._putaway(stock, places, face, f"IN-{order_id}-{index+1}")
             item_id = created[0].id
             pickup = created[0].position
         else:
@@ -347,6 +416,9 @@ class WarehouseSimulation:
             height_mm=dimensions[2] if dimensions else None,
         )
         self.next_order_number += 1
+        if new_supply:
+            self.after_receiving[product_id] = order
+            return self.state()
         self.warehouse.orders.append(order)
         self._event(f"Создан заказ {order.id}: {item}.", "operator", order_id=order.id)
         return self.state()
@@ -375,6 +447,11 @@ class WarehouseSimulation:
             placements = pack_packages((stock.length_mm, stock.width_mm, stock.height_mm), delta, location, occupied)
             if len(placements) != delta:
                 raise ValueError("На этом адресе недостаточно места.")
+            if operation == "receipt":
+                face = self._receiving_face(stock)
+                self._putaway(stock, placements, face, f"IN-{self.next_order_number:03d}")
+                self.next_order_number += 1
+                return
             stock.unit_placements.extend(placements)
         elif delta < 0:
             free = self._free_placements(stock)
@@ -399,6 +476,8 @@ class WarehouseSimulation:
             raise ValueError("Габариты груза должны быть положительными целыми числами в миллиметрах")
         product_id = selected.product_id or selected.id
         product_items = [item for item in self.warehouse.inventory if (item.product_id or item.id) == product_id]
+        if any(o.inbound_places and o.status not in ("completed","cancelled") for o in self.warehouse.orders):
+            raise ValueError("Дождитесь размещения поступившего груза перед изменением габаритов.")
         if any(item.reservations for item in product_items):
             raise ValueError("Нельзя менять размеры товара, зарезервированного для активного задания")
         planned: dict[str, list[dict]] = {}
@@ -477,7 +556,7 @@ class WarehouseSimulation:
         occupied = {item.position for item in self.warehouse.robots}
         # A report closes the next aisle cell, never a vehicle or a handling location.
         point = robot.route[0]
-        handling = set(self.warehouse.shipping_points)
+        handling = set(self.warehouse.shipping_points) | set(self.warehouse.receiving_points)
         handling.update(robot.home for robot in self.warehouse.robots)
         handling.update(point for order in self.warehouse.orders for point in (order.pickup, order.dropoff))
         if point in occupied or point in handling or any(point == end for end, _ in self.transit.values()):
@@ -565,6 +644,12 @@ class WarehouseSimulation:
         if action == "accept" and robot.driver_phase == "offered":
             robot.driver_phase = "to_pickup"
             message = "принял задание"
+        elif action == "pickup" and order.inbound_places and robot.driver_phase == "confirm_pickup" and self._at_pickup(robot, order):
+            stock = self._get_stock_item(order.item_id)
+            robot.carrying_item, robot.basket_load = True, self.manager_agent.ITEM_LOAD[stock.size]
+            order.picked_quantity, order.status = order.quantity, "delivering"
+            robot.driver_phase = "to_dropoff"
+            message = "забрал груз на приёмке"
         elif action == "pickup" and robot.driver_phase == "confirm_pickup" and self._at_pickup(robot, order):
             allocation = self._current_allocation(order)
             if allocation is None:
@@ -606,6 +691,13 @@ class WarehouseSimulation:
                 order.status = "delivering"
                 message = f"подтвердил отбор {allocation.quantity} шт. по адресу {self._location_address(allocation.storage_location_id)}; остаток {before} → {stock.quantity}"
         elif action == "deliver" and robot.driver_phase == "confirm_delivery" and robot.position == order.dropoff:
+            if order.inbound_places:
+                stock = self._get_stock_item(order.item_id)
+                before = stock.quantity
+                stock.quantity += order.quantity
+                stock.unit_placements.extend(order.inbound_places)
+                self._sync_stock_status(stock)
+                self._stock_entry(stock, before, "Размещение с приёмки", order.id)
             for allocation in order.allocations:
                 stock = self._get_stock_item(allocation.stock_item_id)
                 if allocation.picked and stock.quantity == 0:
@@ -615,7 +707,16 @@ class WarehouseSimulation:
             robot.order_id = None
             robot.driver_phase = "returning"
             order.status = "completed"
-            self.last_delivery = (order.id, self.tick_count)
+            if order.inbound_places:
+                demand = self.after_receiving.get(order.product_id)
+                if demand and all(o.status == "completed" for o in self.warehouse.orders
+                                  if o.inbound_places and o.product_id == order.product_id):
+                    self.after_receiving.pop(order.product_id)
+                    demand.created_tick = self.tick_count
+                    self.warehouse.orders.append(demand)
+                    self._event(f"После размещения сформирован заказ {demand.id}: {demand.item}.", "manager", order_id=demand.id)
+            else:
+                self.last_delivery = (order.id, self.tick_count)
             message = "подтвердил доставку товара"
         else:
             raise ValueError("Действие недоступно на текущем этапе задания")
@@ -657,7 +758,7 @@ class WarehouseSimulation:
             existing_route = self._plan_route(robot.position, goal, occupied)
             if not existing_route:
                 continue
-            protected = set(self.warehouse.shipping_points)
+            protected = set(self.warehouse.shipping_points) | set(self.warehouse.receiving_points)
             protected.update(resource.home for resource in self.warehouse.robots)
             protected.update(cell for order in self.warehouse.orders for cell in (order.pickup, order.dropoff))
             for point in existing_route[1:-1]:
@@ -689,6 +790,7 @@ class WarehouseSimulation:
 
         self.tick_count += 1
         self._release_scheduled_orders()
+        self._assign_putaway()
         self.metrics["queue_wait"] += sum(order.status == "pending" for order in self.warehouse.orders)
         if assign_orders:
             self.assign_orders()
@@ -763,7 +865,8 @@ class WarehouseSimulation:
                 if self.automatic_handling:
                     self._apply_driver_action(robot.id, order.id, "pickup" if picking else "deliver")
                     continue
-                self._event(f"{robot.id} прибыл: {self._location_address(order.storage_location_id) if picking else 'Вывоз'}. Требуется подтверждение водителя.", "system", robot_id=robot.id, order_id=order.id)
+                address = ("Приёмка" if picking else self._location_address(order.storage_location_id)) if order.inbound_places else (self._location_address(order.storage_location_id) if picking else "Вывоз")
+                self._event(f"{robot.id} прибыл: {address}. Требуется подтверждение водителя.", "system", robot_id=robot.id, order_id=order.id)
 
         if assign_orders:
             self.assign_orders()
@@ -788,7 +891,7 @@ class WarehouseSimulation:
 
     def _pending_orders(self) -> list[Order]:
         return sorted(
-            (order for order in self.warehouse.orders if order.status == "pending"),
+            (order for order in self.warehouse.orders if order.status == "pending" and not order.inbound_places),
             key=lambda order: (-order.priority, order.id),
         )
 
@@ -876,6 +979,8 @@ class WarehouseSimulation:
         )
 
     def _pickup_rack(self, order: Order):
+        if order.inbound_places:
+            return None
         allocation = self._current_allocation(order)
         location_id = allocation.storage_location_id if allocation else order.storage_location_id
         location = next((loc for loc in self.warehouse.storage_locations if loc.id == location_id), None)
@@ -897,6 +1002,8 @@ class WarehouseSimulation:
         return {(1, 0): 0, (0, 1): 90, (-1, 0): 180, (0, -1): 270}[(end[0] - start[0], end[1] - start[1])]
 
     def _pickup_route(self, robot: Robot, order: Order, occupied: set[Point]):
+        if order.inbound_places:
+            return self._plan_route(robot.position, order.pickup, occupied, heading=robot.heading)
         rack = self._pickup_rack(order)
         if rack is None:
             return None
@@ -921,6 +1028,8 @@ class WarehouseSimulation:
 
     def _at_pickup(self, robot: Robot, order: Order) -> bool:
         rack = self._pickup_rack(order)
+        if order.inbound_places:
+            return robot.position == order.pickup and robot.motion == "idle"
         return bool(rack and robot.position == order.pickup and robot.position in self._access_points(rack)
                     and robot.heading == self._heading(robot.position, rack.position) and robot.motion == "idle")
 

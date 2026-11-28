@@ -8,7 +8,7 @@ import { formatDimensions, formatPercent, occupancyPercent, NODE_SPACING_M } fro
 type Point = [number, number]
 type Props = {
   running: boolean; simulationSpeed: number
-  warehouse: { node_spacing_m?: number; roads?: { edges: [Point, Point][]; stops: Point[] }; lanes?: Lane[]; width: number; height: number; orders: Order[]; racks: Rack[]; robots: Robot[]; storage_locations: StorageLocation[]; obstacles: Point[]; closed_cells: Point[]; pickup_points: Point[]; shipping_points: Point[] }
+  warehouse: { node_spacing_m?: number; roads?: { edges: [Point, Point][]; stops: Point[] }; lanes?: Lane[]; width: number; height: number; orders: Order[]; racks: Rack[]; robots: Robot[]; storage_locations: StorageLocation[]; obstacles: Point[]; closed_cells: Point[]; receiving_points?: Point[]; pickup_points: Point[]; shipping_points: Point[] }
   scale: { cellStepM: number; forkliftLengthM: number; forkliftWidthM: number }
   selectedRack: string | null; selectedRobot: string | null; target?: Point | null
   onRack: (id: string) => void; onRobot: (id: string) => void
@@ -142,11 +142,17 @@ export default function WarehouseScene({ warehouse: w, scale, selectedRack, sele
           </g>
           {showLanes && w.lanes && <TrafficMarkings lanes={w.lanes} unit={unit} />}
           {w.obstacles.filter(p => !w.racks.some(r => r.position[0] === p[0] && r.position[1] === p[1])).map(p => <rect key={`wall-${p}`} x={p[0] * unit + 3} y={p[1] * unit + 3} width="58" height="58" fill="var(--map-wall)" />)}
+          {w.receiving_points?.map(([x,y]) => <g key={`receiving-${x},${y}`} className="dock-mark" transform={`translate(${(x+.5)*unit} ${(y+.5)*unit})`}>
+            <rect x="-28" y="-26" width="56" height="52" rx="5" />
+            <path d="M0 -20v12 m-5 -5 5 5 5 -5 M-12 -9v6h24v-6" strokeLinecap="round" strokeLinejoin="round" />
+            <text y="14" textAnchor="middle">Приёмка</text>
+            <title>Поступление товара на склад</title>
+          </g>)}
           {w.shipping_points.map(([x,y], index) => <g key={`shipping-${x},${y}`} className={`dock-mark ${job && !picking && gateIndex === index ? 'is-target' : ''}`} transform={`translate(${(x+.5)*unit} ${(y+.5)*unit})`}>
             <rect x="-28" y="-26" width="56" height="52" rx="5" />
             <path d="M-12 -3v-12h24v12 M-8 -11H8 M-8 -7H8" />
-            <text y="14" textAnchor="middle">Ворота {index+1}</text>
-            <title>Ворота отгрузки {index+1}</title>
+            <text y="14" textAnchor="middle">{'Вывоз '+(index+1)}</text>
+            <title>{'Ворота отгрузки '+(index+1)}</title>
           </g>)}
           {target && <g className="scene-target"><rect x={target[0] * unit + 5} y={target[1] * unit + 5} width="54" height="54" rx="4" /><text x={target[0] * unit + 32} y={target[1] * unit + 16} textAnchor="middle">Цель</text></g>}
           {showRoutes && w.robots.filter(r => r.route.length && (!route || r.id === route.id)).map(r => {

@@ -18,6 +18,7 @@ def generate_shift(rng=None):
     width, height = bays * 2 + 6, rows * 4 + 1
     cells = []
     parking, shipping = rng.choice(((0, width - 1), (width - 1, 0)))
+    cells.append(Cell(x=shipping, y=height-2, kind="receiving"))
     for row in range(rows):
         y = row * 4 + 1
         rack_type = rng.choice(("pallet_standard", "medium_shelving"))

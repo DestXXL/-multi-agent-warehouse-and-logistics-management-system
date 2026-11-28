@@ -1,6 +1,7 @@
 {
   "version": 1, "width": 38, "height": 26,
   "cells": [
+    {"x": 0, "y": 0, "kind": "receiving"},
     {"x": 2, "y": 2, "kind": "rack", "levels": 6, "id": "A-01", "rack_type": "pallet_high", "positions_per_level": 2, "width_mm": 2700, "depth_mm": 1100, "height_mm": 9000},
     {"x": 3, "y": 2, "kind": "rack", "levels": 6, "id": "A-02", "rack_type": "pallet_high", "positions_per_level": 2, "width_mm": 2700, "depth_mm": 1100, "height_mm": 9000},
     {"x": 4, "y": 2, "kind": "rack", "levels": 6, "id": "A-03", "rack_type": "pallet_high", "positions_per_level": 2, "width_mm": 2700, "depth_mm": 1100, "height_mm": 9000},

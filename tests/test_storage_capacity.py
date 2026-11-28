@@ -48,7 +48,7 @@ class StorageCapacityTests(unittest.TestCase):
 
     def test_automatic_order_uses_a_realistic_profile(self):
         state = self.sim.add_order("Автоматическая коробка", (0, 0), (11, 1))
-        order = next(row for row in state["warehouse"]["orders"] if row["item"] == "Автоматическая коробка")
+        order = next(row for row in state["warehouse"]["orders"] if row["inbound_places"] and "Автоматическая коробка" in row["item"])
         dimensions = (order["length_mm"], order["width_mm"], order["height_mm"])
         self.assertIn(dimensions, {(200, 150, 100), (400, 300, 250), (600, 400, 350), (800, 600, 500)})
 
@@ -124,7 +124,9 @@ class StorageCapacityTests(unittest.TestCase):
         self.sim.add_order("Второй груз", (0, 0), (11, 1), dimensions=(200, 150, 100))
         first, second = [row for row in self.sim.warehouse.inventory if row.name in ("Первый груз", "Второй груз")]
         self.assertEqual(first.location_id, second.location_id)
-        first_placement, second_placement = first.unit_placements[0], second.unit_placements[0]
+        self.assertEqual((first.quantity, second.quantity), (0, 0))
+        reserved = {o.item_id: o.inbound_places for o in self.sim.warehouse.orders if o.inbound_places}
+        first_placement, second_placement = reserved[first.id][0], reserved[second.id][0]
         self.assertNotEqual((first_placement["x_mm"], first_placement["y_mm"]), (second_placement["x_mm"], second_placement["y_mm"]))
         self.assertFalse(
             first_placement["x_mm"] < second_placement["x_mm"] + second_placement["length_mm"]
@@ -236,7 +238,7 @@ class StorageCapacityTests(unittest.TestCase):
             "length_mm": 300, "width_mm": 200, "height_mm": 150,
         })
         self.assertEqual(response.status_code, 200)
-        order = next(row for row in response.json()["warehouse"]["orders"] if row["item"] == "Ручной груз")
+        order = next(row for row in response.json()["warehouse"]["orders"] if row["inbound_places"] and "Ручной груз" in row["item"])
         self.assertEqual((order["length_mm"], order["width_mm"], order["height_mm"]), (300, 200, 150))
 
     def test_dimension_edit_repacks_stock_or_rejects_without_changing_it(self):

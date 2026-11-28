@@ -12,7 +12,7 @@ class Cell(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     x: int = Field(ge=0)
     y: int = Field(ge=0)
-    kind: Literal["rack", "wall", "pickup", "shipping", "robot", "east", "west", "north", "south"]
+    kind: Literal["rack", "wall", "pickup", "receiving", "shipping", "robot", "east", "west", "north", "south"]
     levels: int = Field(default=1, ge=1, le=12)
     id: str | None = Field(default=None, min_length=1, max_length=40)
     rack_type: str | None = None
@@ -98,7 +98,7 @@ class Layout(BaseModel):
             if not any(c.kind == kind for c in self.cells):
                 errors.append(f"Необходима хотя бы одна: {label}")
         blocked = {(c.x, c.y) for c in self.cells if c.kind in ("rack", "wall")}
-        targets = [(c.x, c.y) for c in self.cells if c.kind in ("robot", "shipping")]
+        targets = [(c.x, c.y) for c in self.cells if c.kind in ("robot", "shipping", "receiving")]
         if targets and not errors:
             lanes = {(c.x, c.y): c.kind for c in self.cells if c.kind in DIRECTIONS}
             def reachable(reverse):
@@ -150,7 +150,7 @@ class Layout(BaseModel):
             for position in range(1, rack.positions_per_level + 1)
         ]
         return Warehouse(width=self.width, height=self.height,
-            obstacles=points("rack") + points("wall"), pickup_points=[],
+            obstacles=points("rack") + points("wall"), pickup_points=[], receiving_points=points("receiving"),
             shipping_points=points("shipping"), robots=[Robot(id=f"R-{i:02d}", position=p, home=p) for i,p in enumerate(points("robot"),1)],
             racks=racks, storage_locations=locations,
             lanes={(c.x,c.y): c.kind for c in self.cells if c.kind in DIRECTIONS})
@@ -159,6 +159,6 @@ class Layout(BaseModel):
 def from_warehouse(w: Warehouse) -> Layout:
     rack_points = {rack.position for rack in w.racks}
     cells = [Cell(x=r.position[0], y=r.position[1], kind="rack", id=r.id, rack_type=r.rack_type, width_mm=r.width_mm, depth_mm=r.depth_mm, height_mm=r.height_mm, levels=r.levels, positions_per_level=r.positions_per_level) for r in w.racks]
-    cells += [Cell(x=x,y=y,kind=k) for k,points in [("wall",[p for p in w.obstacles if p not in rack_points]),("shipping",w.shipping_points),("robot",[r.home for r in w.robots])] for x,y in points]
+    cells += [Cell(x=x,y=y,kind=k) for k,points in [("wall",[p for p in w.obstacles if p not in rack_points]),("receiving",w.receiving_points),("shipping",w.shipping_points),("robot",[r.home for r in w.robots])] for x,y in points]
     cells.extend(Cell(x=x, y=y, kind=direction) for (x, y), direction in w.lanes.items())
     return Layout(width=w.width,height=w.height,cells=cells)

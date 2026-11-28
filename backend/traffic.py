@@ -78,7 +78,7 @@ def road_network(warehouse):
         for x, y in stops:
             if (x+1, y) in stops:
                 join((x, y), (x+1, y))
-        terminals = stops | set(warehouse.shipping_points) | {r.home for r in warehouse.robots}
+        terminals = stops | set(warehouse.shipping_points) | set(warehouse.receiving_points) | {r.home for r in warehouse.robots}
         for p in terminals:
             trace(p, outward)
             trace(p, inward)
