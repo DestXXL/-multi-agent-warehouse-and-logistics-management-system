@@ -2,11 +2,33 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from backend.harness import Decision, harness_for
+from backend.models import Warehouse
 from backend.route_advisor import plan_routes
 from backend.simulation import WarehouseSimulation
 
 
 class ModelRoutes(unittest.IsolatedAsyncioTestCase):
+    async def test_cleared_parking_aisle_shortens_approved_route(self):
+        sim = WarehouseSimulation()
+        robot, blocker = sim.warehouse.robots[:2]
+        sim.warehouse = Warehouse(3, 8, [], [], [], robots=[robot, blocker])
+        robot.position, robot.home = (1, 7), (1, 0)
+        robot.heading, robot.driver_phase = 270, "returning"
+        blocker.position = (1, 5)
+        sim.running, sim.dispatch_mode = True, "model"
+        await plan_routes(sim, None)
+        self.assertGreater(len(robot.route), 7)
+        self.assertNotIn(blocker.position, robot.route)
+        sim.tick(assign_orders=False)
+        sim.tick(assign_orders=False)
+        self.assertEqual(robot.position, (1, 6))
+        blocker.position = (2, 5)
+        version = robot.route_version
+        sim.tick(assign_orders=False)
+        self.assertEqual(sim.transit[robot.id][0], (1, 5))
+        self.assertEqual(sim.approved_route(robot), [(1, y) for y in reversed(range(6))])
+        self.assertGreater(robot.route_version, version)
+
     async def test_unambiguous_route_is_approved_without_model(self):
         sim = WarehouseSimulation()
         sim.dispatch_mode = 'model'

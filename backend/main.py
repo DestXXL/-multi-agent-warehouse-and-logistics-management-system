@@ -2,9 +2,10 @@
 
 import asyncio
 from pathlib import Path
+from random import choice
 from copy import deepcopy
 from dotenv import dotenv_values, load_dotenv
-from backend.scenario import generate_shift
+from backend.scenario import PRODUCTS, generate_shift
 from typing import Literal
 
 import httpx
@@ -229,6 +230,15 @@ class StockPosting(BaseModel):
     amount: int = Field(ge=0, le=10000, strict=True)
     expected: int = Field(ge=0, strict=True)
     note: str = Field(min_length=1, max_length=160)
+
+
+@app.post("/api/inventory/generate-supply")
+async def generate_supply() -> dict:
+    try:
+        task = simulation.generate_supply(choice(PRODUCTS))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
+    return {**await publish_state(), "generated_supply_id": task.id}
 
 
 @app.post("/api/inventory/post")

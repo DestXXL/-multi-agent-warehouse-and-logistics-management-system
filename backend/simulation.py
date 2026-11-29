@@ -11,6 +11,7 @@ from backend.agents import ManagerAgent, RobotAgent, ZoneAgent
 from backend.dispatch import Proposal, coordination_step, destination, record
 from backend.models import Order, Point, Robot, StockItem, Warehouse, StorageLocation, StockAllocation, rack_pickup_faces
 from backend.rack_types import (
+    CARGO_PROFILES,
     RACK_TYPES,
     demo_racks,
     generated_cargo_dimensions,
@@ -151,6 +152,7 @@ class WarehouseSimulation:
                      storage_location_id=stock.location_id, inbound_places=placements, created_tick=self.tick_count)
         self.warehouse.orders.append(task)
         self._event(f"Приёмка: {stock.name}, {task.quantity} шт. Ожидает размещения.", "operator", order_id=identifier)
+        return task
 
     def _receiving_face(self, stock):
         if self.warehouse.receiving_points:
@@ -161,8 +163,11 @@ class WarehouseSimulation:
         raise ValueError("Нет проезда от ворот приёмки к адресу хранения.")
 
     def _assign_putaway(self):
+        busy_docks = {order.pickup for order in self.warehouse.orders
+                      if order.inbound_places and order.robot_id
+                      and order.status not in ("completed", "cancelled")}
         for order in self.warehouse.orders:
-            if not order.inbound_places or order.status != "pending":
+            if not order.inbound_places or order.status != "pending" or order.pickup in busy_docks:
                 continue
             stock = self._get_stock_item(order.item_id)
             candidates = []
@@ -176,6 +181,7 @@ class WarehouseSimulation:
                 robot = min(candidates)[2]
                 robot.order_id, robot.driver_phase, robot.status = order.id, "offered", "waiting"
                 order.robot_id, order.status = robot.id, "assigned"
+                busy_docks.add(order.pickup)
                 self._refresh_route(robot)
 
     def _occupied_rectangles(self, location_id: str) -> list[dict]:
@@ -359,37 +365,10 @@ class WarehouseSimulation:
             dimensions = dimensions or generated_cargo_dimensions(self.next_order_number)
             if any(not isinstance(value, int) or value <= 0 for value in dimensions):
                 raise ValueError("Габариты груза должны быть положительными целыми числами в миллиметрах")
-            planned = storage_plan if storage_plan is not None else self.manager_agent.choose_storage_positions(
-                dimensions,
-                quantity,
-                self.warehouse.storage_locations,
-                self.storage_inventory(),
-            )
-            if planned is None:
-                raise ValueError(f"Нет свободной ячейки хранения, подходящей для груза {dimensions[0]} × {dimensions[1]} × {dimensions[2]} мм")
-            product_id = f"SKU-{self.next_order_number:03d}"
-            size = "small" if max(dimensions) <= 250 else "medium" if max(dimensions) <= 500 else "large"
-            created: list[StockItem] = []
-            for index, (location, placements) in enumerate(planned):
-                rack = next(rack for rack in self.warehouse.racks if rack.id == location.rack_id)
-                stock_id = product_id if index == 0 else f"{product_id}@{location.id}"
-                stock = StockItem(
-                    id=stock_id, name=item, position=rack.position, size=size,
-                    product_id=product_id, location_id=location.id, quantity=len(placements),
-                    length_mm=dimensions[0], width_mm=dimensions[1], height_mm=dimensions[2],
-                    placement_x_mm=placements[0]["x_mm"], placement_y_mm=placements[0]["y_mm"],
-                    rotated=placements[0]["rotated"], unit_placements=placements,
-                )
-
-                created.append(stock)
-            faces = [self._receiving_face(stock) for stock in created]
-            for index, (stock, face) in enumerate(zip(created, faces)):
-                places, stock.unit_placements = stock.unit_placements, []
-                stock.quantity = 0
-                self.warehouse.inventory.append(stock)
-                self._putaway(stock, places, face, f"IN-{order_id}-{index+1}")
-            item_id = created[0].id
-            pickup = created[0].position
+            tasks = self._stage_supply(item, quantity, dimensions, f"IN-{order_id}", storage_plan)
+            item_id = tasks[0].item_id
+            product_id = tasks[0].product_id
+            pickup = self._get_stock_item(item_id).position
         else:
             item_id = None
             matching = [stock for stock in self.warehouse.inventory if (stock.product_id or stock.id) == product_id]
@@ -422,6 +401,45 @@ class WarehouseSimulation:
         self.warehouse.orders.append(order)
         self._event(f"Создан заказ {order.id}: {item}.", "operator", order_id=order.id)
         return self.state()
+
+    def generate_supply(self, item: str) -> Order:
+        if not self.warehouse.receiving_points:
+            raise ValueError("Добавьте ворота приёмки в конструкторе склада.")
+        identifier = f"IN-{self.next_order_number:03d}"
+        task, = self._stage_supply(item, 1, CARGO_PROFILES[0], identifier)
+        self.next_order_number += 1
+        return task
+
+    def _stage_supply(self, item, quantity, dimensions, task_prefix, storage_plan=None) -> list[Order]:
+        planned = storage_plan if storage_plan is not None else self.manager_agent.choose_storage_positions(
+            dimensions,
+            quantity,
+            self.warehouse.storage_locations,
+            self.storage_inventory(),
+        )
+        if not planned:
+            raise ValueError(f"Нет свободной ячейки хранения, подходящей для груза {dimensions[0]} × {dimensions[1]} × {dimensions[2]} мм")
+
+        product_id = f"SKU-{self.next_order_number:03d}"
+        size = "small" if max(dimensions) <= 250 else "medium" if max(dimensions) <= 500 else "large"
+        staged = []
+        for index, (location, placements) in enumerate(planned):
+            rack = next(rack for rack in self.warehouse.racks if rack.id == location.rack_id)
+            stock_id = product_id if index == 0 else f"{product_id}@{location.id}"
+            stock = StockItem(
+                id=stock_id, name=item, position=rack.position, size=size,
+                product_id=product_id, location_id=location.id, quantity=0,
+                length_mm=dimensions[0], width_mm=dimensions[1], height_mm=dimensions[2],
+                placement_x_mm=placements[0]["x_mm"], placement_y_mm=placements[0]["y_mm"],
+                rotated=placements[0]["rotated"],
+            )
+            staged.append((stock, placements, self._receiving_face(stock)))
+
+        tasks = []
+        for index, (stock, placements, face) in enumerate(staged, 1):
+            self.warehouse.inventory.append(stock)
+            tasks.append(self._putaway(stock, placements, face, f"{task_prefix}-{index}"))
+        return tasks
 
     def _stock_entry(self, stock, before, operation, note):
         self.stock_movements.append(dict(time=datetime.now(UTC).isoformat(), sku=stock.product_id or stock.id,
@@ -784,6 +802,30 @@ class WarehouseSimulation:
             return path[path.index(robot.position) + 1:]
         return None
 
+    def _shorten_route(self, robot, route, goal, occupied):
+        x, y = robot.position
+        if len(route) <= abs(x - goal[0]) + abs(y - goal[1]):
+            return route
+        candidate = self._plan_route(robot.position, goal, occupied, heading=robot.heading)
+        if not candidate or len(candidate) >= len(route):
+            return route
+
+        def quarter_turns(path):
+            total = 0
+            position, heading = robot.position, robot.heading
+            for cell in path:
+                desired = self._heading(position, cell)
+                delta = abs(desired - heading)
+                total += min(delta, 360 - delta) // 90
+                position, heading = cell, desired
+            return total
+
+        if quarter_turns(candidate) > quarter_turns(route):
+            return route
+        self.model_routes[robot.id] = self.route_key(robot), [robot.position, *candidate]
+        robot.route_version += 1
+        return candidate
+
     def tick(self, *, assign_orders: bool = True) -> dict:
         if not self.running:
             return self.state()
@@ -823,6 +865,8 @@ class WarehouseSimulation:
                 route = step[1]
             elif self.dispatch_mode == "model":
                 route = self.approved_route(robot)
+                if route and not self.coordination:
+                    route = self._shorten_route(robot, route, goal, others)
                 if route and (route[0] in others or self.zone_agent.blocked_cells.intersection(route)):
                     self.model_routes.pop(robot.id, None)
                     route = None

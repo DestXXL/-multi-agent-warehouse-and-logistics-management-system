@@ -50,6 +50,7 @@ export type Order = {
   width_mm: number | null
   height_mm: number | null
   storage_location_id: string | null
+  inbound_places?: PackagePlacement[]
   allocation_index: number
   allocations: { stock_item_id: string; storage_location_id: string; quantity: number; picked: boolean; placement_snapshot: { x_mm: number; y_mm: number; length_mm: number; width_mm: number; height_mm: number; rotated: boolean }[] }[]
 }
@@ -75,6 +76,8 @@ type EventItem = {
   time: string
   source: string
   robot_id?: string
+  order_id?: string
+  tick?: number
   message: string
 }
 
@@ -340,7 +343,13 @@ function App() {
         const problem = (await response.json()) as { detail?: string }
         throw new Error(problem.detail || 'Команда не выполнена.')
       }
-      setState((await response.json()) as State)
+      const nextState = (await response.json()) as State & { generated_supply_id?: string }
+      setState(nextState)
+      if (nextState.generated_supply_id) {
+        setOrderQuery(nextState.generated_supply_id)
+        setOrderStatusFilter('all')
+        openPanel('orders')
+      }
       if (path === '/api/simulation/randomize' || path === '/api/simulation/reset') setFrozenEvents(null)
       if (path === '/api/simulation/start' || path === '/api/simulation/randomize' || path === '/api/simulation/reset') {
         closePanel('object')
@@ -497,12 +506,13 @@ function App() {
         {screen === 'driver' && error && <div className="workflow-error" role="alert">{error}</div>}
         {screen === 'driver' && connectionNotice && <div className="workflow-error" role="status">{connectionNotice}</div>}
         {screen === 'driver' ? (
-          driverRobot ? <DriverTablet onCloseRack={() => setDetailRackId(null)} rackDetails={rackDetails} orders={orders} robot={driverRobot} robots={robots} order={driverOrder} cells={<WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={driverRobot.id} target={driverOrder ? (['offered', 'to_pickup', 'confirm_pickup'].includes(driverRobot.driver_phase) ? driverOrder.pickup : driverOrder.dropoff) : driverRobot.driver_phase === 'returning' ? driverRobot.home : null} onRack={id => setDetailRackId(id)} onRobot={setDriverId} />} physicalScale={physicalScale} running={state.running} busy={busy || connection !== 'online'} online={connection === 'online'} events={state.events} onSelect={setDriverId} onCommand={command} /> : <p>Нет доступного погрузчика.</p>
+          driverRobot ? <DriverTablet onCloseRack={() => setDetailRackId(null)} rackDetails={rackDetails} orders={orders} robot={driverRobot} robots={robots} order={driverOrder} cells={<WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} tick={state.tick} events={state.events} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={driverRobot.id} target={driverOrder ? (['offered', 'to_pickup', 'confirm_pickup'].includes(driverRobot.driver_phase) ? driverOrder.pickup : driverOrder.dropoff) : driverRobot.driver_phase === 'returning' ? driverRobot.home : null} onRack={id => setDetailRackId(id)} onRobot={setDriverId} />} physicalScale={physicalScale} running={state.running} busy={busy || connection !== 'online'} online={connection === 'online'} events={state.events} onSelect={setDriverId} onCommand={command} /> : <p>Нет доступного погрузчика.</p>
         ) : <>
         <section className="main-column">
           <div className="page-heading">
             <div><h1>Диспетчерская</h1><p className="muted">{formatCount(warehouse!.racks.length, 'стеллаж', 'стеллажа', 'стеллажей')} · ≈ { (warehouse!.width * physicalScale.cellStepM).toLocaleString("ru") } × { (warehouse!.height * physicalScale.cellStepM).toLocaleString("ru") } м</p></div>
             <div className="shift-actions">
+            <button type="button" className="secondary-button" disabled={busy || connection !== 'online'} onClick={() => void command('/api/inventory/generate-supply')}>Сгенерировать поставку</button>
             <button className="secondary-button" disabled={busy || connection !== 'online'} onClick={() => replaceShift(true)}>Случайная смена</button>
             <button className="secondary-button" disabled={busy || connection !== 'online'} onClick={() => replaceShift(false)}>Сбросить смену</button>
             </div>
@@ -539,7 +549,7 @@ function App() {
               </div>
             </div>
             <div className="dispatch-floor window-layout"><DockRails />
-              <WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={focusVehicle} onRack={selectRack} onRobot={selectRobot} />
+              <WarehouseScene running={state.running} simulationSpeed={state.speed ?? 1} tick={state.tick} events={state.events} warehouse={warehouse!} scale={physicalScale} selectedRack={selectedRackId} selectedRobot={focusVehicle} onRack={selectRack} onRobot={selectRobot} />
               <div className="floor-fleet">
 
 
@@ -564,6 +574,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 
 function OrderRow({ order, highlightedRobotId, onShowRoute, onSelect }: { order: Order; highlightedRobotId: string | null; onShowRoute: (robotId: string) => void; onSelect: () => void }) {
+  const inbound = order.id.startsWith('IN-')
   const addresses = order.allocations.map(allocation => `${allocation.storage_location_id} (${allocation.quantity} шт.)`).join(' · ')
   return <div className="order-row">
     <div className="order-row-heading">
@@ -571,7 +582,7 @@ function OrderRow({ order, highlightedRobotId, onShowRoute, onSelect }: { order:
       <span className={`order-status ${order.status}`}>{orderNames[order.status]}</span>
     </div>
     <div className="order-main"><strong><span>{order.item} · {order.quantity} шт.</span></strong><small>{order.length_mm && order.width_mm && order.height_mm ? `${formatDimensions(order.length_mm, order.width_mm, order.height_mm)} · ` : ''}{order.robot_id ? `Погрузчик ${order.robot_id}` : 'Ожидает назначения'}{addresses ? ` · ${addresses}` : order.storage_location_id ? ` · ${order.storage_location_id}` : ''}</small></div>
-    <div className="order-state"><small>Забор: {order.storage_location_id || metricPoint(order.pickup)}<br />Отгрузка: {metricPoint(order.dropoff)}</small>{order.robot_id && <button className="order-map-action" type="button" aria-pressed={highlightedRobotId === order.robot_id} onClick={() => onShowRoute(order.robot_id!)}>{highlightedRobotId === order.robot_id ? 'Маршрут выбран' : 'Показать маршрут ↗'}</button>}</div>
+    <div className="order-state"><small>Забор: {inbound ? 'Приёмка' : order.storage_location_id || metricPoint(order.pickup)}<br />{inbound ? `Размещение: ${order.storage_location_id || metricPoint(order.dropoff)}` : `Отгрузка: ${metricPoint(order.dropoff)}`}</small>{order.robot_id && <button className="order-map-action" type="button" aria-pressed={highlightedRobotId === order.robot_id} onClick={() => onShowRoute(order.robot_id!)}>{highlightedRobotId === order.robot_id ? 'Маршрут выбран' : 'Показать маршрут ↗'}</button>}</div>
   </div>
 }
 

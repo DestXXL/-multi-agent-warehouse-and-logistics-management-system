@@ -10,6 +10,7 @@ import './control-center.css'
 import './responsive.css'
 import './rack-modal.css'
 import './warehouse-ui.css'
+import './warehouse-volume.css'
 
 document.documentElement.dataset.theme = localStorage.getItem('warehouse-theme') === 'light' ? 'light' : 'dark'
 

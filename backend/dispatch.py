@@ -259,6 +259,10 @@ def zone_options(sim) -> Proposal:
                 if not passage:
                     continue
                 onward = sim._plan_route(side, yield_goal, fixed | {target})
+                if onward is None and passing.carrying_item and yield_goal == passing.position:
+                    # Another waiting truck may occupy the dock approach. Only the
+                    # retreat and passage execute now. Replan the return afterwards.
+                    onward = sim._plan_route(side, yield_goal, {target})
                 if onward is None:
                     continue
                 # Release both trucks once their remaining paths no longer cross.
