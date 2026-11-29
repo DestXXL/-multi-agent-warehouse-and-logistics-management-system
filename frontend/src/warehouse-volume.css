@@ -9,7 +9,7 @@
 .scene-projection button {
   min-width: 40px;
   min-height: 32px;
-  padding: 0 7px;
+  padding: 0 var(--space-8);
   border: 0;
   border-radius: 0;
   background: var(--surface-raised);
@@ -66,15 +66,13 @@
 .volume-rack-hint {
   position: absolute;
   z-index: 2;
-  top: 10px;
-  left: 10px;
+  top: var(--space-8);
+  left: var(--space-8);
   display: grid;
-  gap: 4px;
+  gap: var(--space-4);
   width: max-content;
-  max-width: min(320px, calc(100% - 20px));
-  max-height: calc(100% - 20px);
-  overflow: hidden;
-  padding: 10px 12px;
+  max-width: min(320px, calc(100% - 2 * var(--space-8)));
+  padding: var(--space-8) var(--space-12);
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
@@ -86,12 +84,12 @@
 }
 
 .volume-rack-hint strong { color: var(--ink); font-size: 13px; }
-.volume-rack-hint strong span { margin-left: 5px; font-weight: 500; }
-.volume-rack-hint dl { display: grid; gap: 4px; margin: 4px 0 0; border-top: 1px solid var(--line); padding-top: 5px; }
-.volume-rack-hint dl > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; }
+.volume-rack-hint strong span { margin-inline-start: var(--space-4); font-weight: 500; }
+.volume-rack-hint dl { display: grid; gap: var(--space-4); margin: var(--space-4) 0 0; border-top: 1px solid var(--line); padding-block-start: var(--space-4); }
+.volume-rack-hint dl > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-8); }
 .volume-rack-hint dt { color: var(--ink); }
 .volume-rack-hint dt span { margin-left: 4px; color: var(--secondary); font-variant-numeric: tabular-nums; }
-.volume-rack-hint dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.volume-rack-hint dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 650px) {
   .scene-toolbar:has(.scene-projection) { grid-template-columns: minmax(0, 1fr) auto; }
@@ -100,7 +98,9 @@
   .scene-toolbar:has(.scene-projection) .floor-layers > div { left: auto; right: 0; }
   .scene-toolbar:has(.scene-projection) .scene-camera { justify-self: end; }
   .scene-toolbar:has(.scene-projection) .scene-projection { justify-self: start; }
-  .scene-projection button { min-width: 34px; }
+  body .scene-toolbar :is(.scene-projection, .scene-camera) button { min-width: 36px; }
+  body .scene-toolbar .scene-camera button { width: 36px; }
+  .scene-toolbar .scene-camera output { width: 36px; }
 }
 
 .warehouse-scene.volume-plan { user-select: none; --map-floor: #e5e3d9; --map-rack: #a5b3a2; --map-border: #a8ad9e; }

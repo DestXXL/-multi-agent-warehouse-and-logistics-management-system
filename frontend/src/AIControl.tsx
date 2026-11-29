@@ -71,7 +71,7 @@ export default function AIControl({ api, ai, disabled, mode, agents }: {
           <label>Лимит запросов<input name="request_limit" type="number" min={1} max={1000} defaultValue={ai.settings.request_limit} required /></label>
           <label>Бюджет токенов<input name="token_limit" type="number" min={4096} max={1000000} defaultValue={ai.settings.token_limit} required /></label>
           <label>Temperature, если поддерживается<input name="temperature" type="number" min={0} max={2} step="0.1" defaultValue={ai.settings.temperature ?? ''} /></label>
-          <label><input name="json_mode" type="checkbox" defaultChecked={ai.settings.json_mode} /> Передавать формат JSON в API</label>
+          <label className="ai-checkbox"><input name="json_mode" type="checkbox" defaultChecked={ai.settings.json_mode} /> Передавать формат JSON в API</label>
         </div></details>
         <button className="secondary-button" disabled={disabled || pending || ai.inflight}>Применить настройки</button>
       </form>

@@ -150,7 +150,7 @@ export default function DispatchPanel({ api, dispatch, disabled, onMode, targets
       {comparison.model.model_decisions != null && <>Принято решений: {comparison.model.accepted_decisions} из {comparison.model.model_decisions}.{' '}</>}
       Просрочено заказов – правила {comparison.rules.overdue}, первый план {comparison.batch?.overdue ?? '–'}, выбранный режим {comparison.model.overdue}. Время прогона: правила {comparison.rules.elapsed_ms} мс, {comparison.model.source === 'demo' ? 'демонстрация' : 'модель'} {comparison.model.elapsed_ms} мс.
     </p>}
-    <div className="ai-table-wrap"><table>
+    <div className="ai-table-wrap" role="region" aria-label="Показатели симуляции" tabIndex={0}><table>
       <thead><tr><th>Показатель</th><th>Текущая смена</th>{comparison && <><th>Правила</th><th>Первый план</th><th>{comparison.model.source === 'demo' ? 'Демонстрация' : 'Модель'}</th></>}</tr></thead>
       <tbody>{metrics.map(([key, label]) => <tr key={key}><th scope="row">{label}</th>
         <td>{dispatch.metrics[key]}</td>{comparison && <><td>{comparison.rules[key]}</td><td>{comparison.batch?.[key] ?? '–'}</td><td>{comparison.model[key]}</td></>}
@@ -158,7 +158,7 @@ export default function DispatchPanel({ api, dispatch, disabled, onMode, targets
     </table></div>
     {comparison?.rules.deliveries && <details>
       <summary>Сроки доставки по заказам</summary>
-      <div className="ai-table-wrap"><table>
+      <div className="ai-table-wrap" role="region" aria-label="Сроки доставки по заказам" tabIndex={0}><table>
         <thead><tr><th>Заказ</th><th>Срок, такт</th><th>Правила</th><th>Первый план</th><th>{comparison.model.source === 'demo' ? 'Демонстрация' : 'Модель'}</th></tr></thead>
         <tbody>{Object.entries(comparison.rules.deliveries).map(([id, row]) => <tr key={id}>
           <th scope="row">{id}</th><td>{row.due_tick ?? 'Без срока'}</td>

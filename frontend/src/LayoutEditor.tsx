@@ -1,7 +1,6 @@
 import { serverUrl as api } from './server'
 import { Navigation, ThemeToggle } from './ControlCenter'
 import { useEffect, useRef, useState } from 'react'
-import './layout.css'
 import { meterInputValue, millimetersFromMeters } from './units'
 type Kind = 'east' | 'west' | 'north' | 'south' | 'rack' | 'wall' | 'receiving' | 'shipping' | 'robot'
 type RackType = { key: string; title: string; purpose: string; width_mm: number; depth_mm: number; height_mm: number; levels: number; positions_per_level: number }
@@ -55,7 +54,7 @@ export default function LayoutEditor() {
     setMessage('Есть изменения. Проверьте и примените макет.')
   }
   const capacity = layout.cells.filter(c => c.kind === 'rack').reduce((s,c) => s+c.levels*(c.positions_per_level || 2),0)
-  return <div className="app-shell"><header className="topbar"><div className="brand-lockup"><div className="brand-mark">W</div><div><strong>Центр управления складом</strong></div></div><Navigation screen="layout" onChange={screen => { window.location.search = `?view=${screen}` }} /><div className="topbar-right"><ThemeToggle /></div></header><main className="layout-editor">
+  return <div className="app-shell"><header className="topbar"><div className="topbar-identity"><div className="brand-lockup"><div className="brand-mark">W</div><div><strong>Центр управления складом</strong></div></div></div><Navigation screen="layout" onChange={screen => { window.location.search = `?view=${screen}` }} /><div className="topbar-right"><ThemeToggle /></div></header><main className="layout-editor">
     <header><div><h1>Конструктор склада</h1><p>Выберите объект и нажмите на клетку. Свободные клетки служат проходами.</p></div><div className="layout-header-actions"><a href="?view=control">← Диспетчерская</a></div></header>
     <div className="layout-columns"><aside><details ref={settings} className="editor-settings"><summary>Настройки склада и объектов</summary>
       <h2>Размеры в клетках</h2>

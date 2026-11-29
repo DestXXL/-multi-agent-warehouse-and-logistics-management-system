@@ -19,7 +19,10 @@ export default function FloatingWindow({ id, title, children, onClose, side = 'r
 }) {
   const storageKey = `warehouse-window-placement-v2:${id}`
   const [placement, setPlacement] = useState<Placement>(() => {
-    const rect = fit({ left: (innerWidth - 600) / 2, top: (innerHeight - 520) / 2, width: 600, height: 520 })
+    const compact = id === 'driver-task' || id === 'dispatch-offers' || id === 'dispatch-control'
+    const width = compact ? 480 : 600
+    const height = compact ? 380 : 520
+    const rect = fit({ left: (innerWidth - width) / 2, top: (innerHeight - height) / 2, width, height })
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
       if (saved && ['left', 'top', 'width', 'height'].every(key => typeof saved.rect?.[key] === 'number' && Number.isFinite(saved.rect[key]))) {

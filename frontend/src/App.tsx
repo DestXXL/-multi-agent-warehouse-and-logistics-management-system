@@ -497,8 +497,10 @@ function App() {
 
 
       <header className="topbar">
-        <div className="brand-lockup"><div className="brand-mark">W</div><div><strong>Центр управления складом</strong></div></div>
-        <div className="topbar-center"><span className={`connection-dot ${connection}`} />{connection === 'online' ? 'На связи' : 'Нет связи'}</div>
+        <div className="topbar-identity">
+          <div className="brand-lockup"><div className="brand-mark">W</div><div><strong>Центр управления складом</strong></div></div>
+          <div className="topbar-center"><span className={`connection-dot ${connection}`} />{connection === 'online' ? 'На связи' : 'Нет связи'}</div>
+        </div>
         <Navigation screen={screen} onChange={nextScreen => { setDetailRackId(null); setScreen(nextScreen) }} /><div className="topbar-right"><ThemeToggle /><button type="button" className="simulation-speed" disabled={busy || connection !== 'online'} title="Ускорение времени симуляции: ×1, ×2, ×5, ×10. Скорость движения виртуальной техники." aria-label={`Скорость симуляции ×${state.speed ?? 1}. Нажмите для переключения`} onClick={() => { const speeds = [1, 2, 5, 10]; void command('/api/simulation/speed', { speed: speeds[(speeds.indexOf(state.speed ?? 1) + 1) % speeds.length] }) }}><LineIcon kind="speed" /> ×{state.speed ?? 1}</button><span className={`simulation-badge ${state.running ? 'is-running' : ''}`}><span />{state.running ? 'Симуляция активна' : 'На паузе'}</span><button className="header-start" disabled={busy || connection !== 'online'} onClick={() => command(state.running ? '/api/simulation/pause' : '/api/simulation/start')}>{state.running ? 'Приостановить' : 'Запустить'}</button>{screen === 'driver' && <span className="live-clock">Такт · {state.tick}</span>}</div>
       </header>
 
