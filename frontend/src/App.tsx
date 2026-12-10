@@ -1,6 +1,6 @@
 import { LineIcon } from './LineIcon'
 import { metricPoint, NODE_SPACING_M } from './units'
-import { serverUrl as API } from './server'
+import { serverUrl as API, stateSocketUrl } from './server'
 import DriverQueue from './DriverQueue'
 import FloatingWindow, { DockRails } from './FloatingWindow'
 import InventoryBook, { type Movement } from './InventoryBook'
@@ -239,7 +239,7 @@ function App() {
 
     const connect = () => {
       if (disposed) return
-      socket = new WebSocket(`${API.replace('http', 'ws')}/ws/state`)
+      socket = new WebSocket(stateSocketUrl)
       socket.onopen = () => {
         setConnection('online')
         setError('')
@@ -267,10 +267,14 @@ function App() {
       .then(setState)
       .catch(() => setError('Backend пока не запущен. Запустите сервер по инструкции в README.'))
     retryTimer = window.setTimeout(connect, 0)
+    const heartbeat = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN) socket.send('ping')
+    }, 60_000)
 
     return () => {
       disposed = true
       if (retryTimer) window.clearTimeout(retryTimer)
+      window.clearInterval(heartbeat)
       socket?.close()
     }
   }, [])
